@@ -130,11 +130,7 @@ internal sealed class CombatReplayVideoRecorder : MonoBehaviour
                 "The current game resolution cannot be recorded."
             );
 
-        var available =
-            backend == ReplayVideoBackend.MacNative
-                ? MacMetalVideoEncoder.TryGetAvailability(out var nativeReason)
-                : WindowsMediaFoundationVideoEncoder.TryGetAvailability(out nativeReason);
-        if (!available)
+        if (!CombatReplayRecordingGate.TryGetRecorderAvailability(backend, out var nativeReason))
             return SetAvailability(
                 CurrentReplayRecorderAvailabilityPhase.Unavailable,
                 nativeReason ?? "The native video recorder is unavailable."
@@ -590,6 +586,7 @@ internal sealed class CombatReplayVideoRecorder : MonoBehaviour
                         "stage",
                         _playbackTimingRecorded ? "playback_recorded" : "playback_unrecorded"
                     ),
+                    ("render_frame_mean_us", timing.MeanMicroseconds),
                     ("render_frame_p50_us", timing.P50Microseconds),
                     ("render_frame_p95_us", timing.P95Microseconds),
                     ("render_frame_p99_us", timing.P99Microseconds),
@@ -1062,8 +1059,11 @@ internal sealed class CombatReplayVideoRecorder : MonoBehaviour
             return null;
         }
         var fps = captureSettings.Fps;
-        var width = captureSettings.Width;
-        var height = captureSettings.Height;
+        var backend = ReplayVideoBackendPolicy.Current;
+        var (width, height) =
+            backend == ReplayVideoBackend.ProtonFfmpeg
+                ? (ReplayVideoCaptureDefaults.ProtonWidth, ReplayVideoCaptureDefaults.ProtonHeight)
+                : (captureSettings.Width, captureSettings.Height);
 
         ReplayVideoBufferPlan bufferPlan;
         try
@@ -1075,7 +1075,6 @@ internal sealed class CombatReplayVideoRecorder : MonoBehaviour
             return null;
         }
 
-        var backend = ReplayVideoBackendPolicy.Current;
         ReplayVideoEncoderProfile encoderProfile;
         if (backend == ReplayVideoBackend.MacNative)
         {
@@ -1084,6 +1083,10 @@ internal sealed class CombatReplayVideoRecorder : MonoBehaviour
         else if (backend == ReplayVideoBackend.WindowsNative)
         {
             encoderProfile = ReplayVideoEncoderProfile.NativeMediaFoundation(width, height, fps);
+        }
+        else if (backend == ReplayVideoBackend.ProtonFfmpeg)
+        {
+            encoderProfile = ReplayVideoEncoderProfile.Ffmpeg(width, height, fps);
         }
         else
             return null;
@@ -1112,6 +1115,8 @@ internal sealed class CombatReplayVideoRecorder : MonoBehaviour
             Width = width,
             Height = height,
             Fps = fps,
+            SourceWidth = captureSettings.Width,
+            SourceHeight = captureSettings.Height,
             EncoderProfile = encoderProfile,
             BufferPlan = bufferPlan,
         };
